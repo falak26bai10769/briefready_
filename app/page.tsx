@@ -20,6 +20,8 @@ import type { DeviceRecord } from "@/lib/registry";
 import ReplyResync from "@/components/ReplyResync";
 import MediaIngest from "@/components/MediaIngest";
 import ProposalSignoff from "@/components/ProposalSignoff";
+import QuoteEstimator from "@/components/QuoteEstimator";
+
 const PRESETS = ["WhatsApp Client", "LinkedIn B2B", "Hiring / Contractor"] as const;
 const TONES = ["Warm & Friendly", "Direct & Concise", "Formal Agency"] as const;
 const TABS = ["Audit", "Brief", "Questions", "Handoff"] as const;
@@ -63,7 +65,6 @@ interface Lead {
   answers?: Record<string, string>;
 }
 
-/* ---------- Sound (Web Audio, no files needed) ---------- */
 let audioCtx: AudioContext | null = null;
 
 function beep(freq: number, dur = 0.15, type: OscillatorType = "sine", vol = 0.2) {
@@ -101,7 +102,6 @@ const toneify = (q: string, t: Tone) =>
 
 const briefText = (b: Brief) => BRIEF_FIELDS.map((f) => `${f.label}: ${b[f.key]}`).join("\n");
 
-/* ---------- Handoff text builders (pure, no network) ---------- */
 const answerOf = (answers: Record<string, string>, id: string) => answers[id]?.trim() ?? "";
 
 function founderPack(
@@ -190,7 +190,6 @@ function segment(source: string, items: AuditItem[]): Seg[] {
   return out;
 }
 
-/* ---------- Visual styles ---------- */
 const panel =
   "rounded-2xl border border-white/[0.06] bg-slate-900/60 p-5 backdrop-blur-sm shadow-[0_20px_40px_-24px_rgba(0,0,0,0.8)]";
 const label = "text-[11px] font-medium uppercase tracking-[0.14em] text-slate-500";
@@ -214,38 +213,6 @@ const priorityCls: Record<Priority, string> = {
 
 const scoreColor = (score: number) =>
   score > 70 ? "#fb7185" : score > 40 ? "#fbbf24" : "#22d3ee";
-
-/* ---------- Small visual pieces ---------- */
-function Gauge({ value, color }: { value: number; color: string }) {
-  const r = 30;
-  const c = 2 * Math.PI * r;
-  return (
-    <div className="relative h-20 w-20 shrink-0">
-      <svg viewBox="0 0 80 80" className="h-full w-full -rotate-90">
-        <circle cx="40" cy="40" r={r} fill="none" stroke="#1e293b" strokeWidth="7" />
-        <circle
-          cx="40"
-          cy="40"
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth="7"
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - value / 100)}
-          style={{
-            transition: "stroke-dashoffset 0.8s ease",
-            filter: `drop-shadow(0 0 6px ${color})`,
-          }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex items-center justify-center text-sm font-semibold text-slate-100">
-        {value}%
-      </div>
-    </div>
-  );
-}
-
 function Kpi({
   title,
   value,
@@ -263,10 +230,36 @@ function Kpi({
     <div className={`${panel} flex items-center justify-between gap-4`}>
       <div className="min-w-0">
         <p className={label}>{title}</p>
-        <p className={`mt-2 text-3xl font-semibold tracking-tight ${accent}`}>{value}</p>
+        <p className={`mt-2 text-2xl font-bold tracking-tight ${accent}`}>{value}</p>
         <p className="mt-1 text-xs text-slate-500">{hint}</p>
       </div>
       {children}
+    </div>
+  );
+}
+
+function Gauge({ value, color }: { value: number; color: string }) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  return (
+    <div className="relative h-16 w-16 shrink-0">
+      <svg viewBox="0 0 64 64" className="h-full w-full -rotate-90">
+        <circle cx="32" cy="32" r={r} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="5" />
+        <circle
+          cx="32"
+          cy="32"
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="5"
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - Math.min(100, Math.max(0, value)) / 100)}
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="absolute inset-0 grid place-items-center text-xs font-semibold text-slate-200">
+        {value}%
+      </span>
     </div>
   );
 }
@@ -283,17 +276,17 @@ function HandoffCard({
   onCopy: () => void;
 }) {
   return (
-    <div className="rounded-xl bg-slate-950/50 p-4">
-      <div className="mb-3 flex items-start justify-between gap-3">
+    <div className="space-y-3 rounded-xl border border-white/[0.06] bg-slate-950/50 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-sm font-semibold text-slate-100">{title}</p>
+          <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
           <p className="text-xs text-slate-500">{hint}</p>
         </div>
         <button onClick={onCopy} className={btn}>
           Copy
         </button>
       </div>
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.05] bg-slate-950 p-3 font-mono text-xs text-slate-300">
+      <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg border border-white/[0.04] bg-slate-950 p-3 font-mono text-xs leading-6 text-slate-300">
         {text}
       </pre>
     </div>
@@ -302,35 +295,25 @@ function HandoffCard({
 
 export default function Home() {
   const [entered, setEntered] = useState(false);
-  const [trusted, setTrusted] = useState(true);
-  const [demoAvailable, setDemoAvailable] = useState(false);
-  const [code, setCode] = useState("");
-  const [codeErr, setCodeErr] = useState(false);
+
   const [preset, setPreset] = useState(0);
   const [text, setText] = useState("");
   const [auditedText, setAuditedText] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
   const [result, setResult] = useState<AuditResult | null>(null);
   const [brief, setBrief] = useState<Brief | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [activeHistId, setActiveHistId] = useState<string | null>(null);
-  const [tab, setTab] = useState(0);
-  const [pulseId, setPulseId] = useState<string | null>(null);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
-  const [tone, setTone] = useState<Tone>("Warm & Friendly");
-  const [qs, setQs] = useState<string[]>([]);
+  const [tone, setTone] = useState<Tone>("Direct & Concise");
+  const [tab, setTab] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [pulseId, setPulseId] = useState<string | null>(null);
   const [receipt, setReceipt] = useState("");
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [history, setHistory] = useState<SavedAudit<Saved>[]>([]);
-  const [drawer, setDrawer] = useState(false);
   const [toast, setToast] = useState("");
-  const [devices, setDevices] = useState<DeviceRecord[]>([]);
-  const [currentId, setCurrentId] = useState("");
-  const [devOpen, setDevOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
   const [auditedAt, setAuditedAt] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState<number>(0);
+
   useEffect(() => {
     setNowTick(Date.now());
     const id = setInterval(() => setNowTick(Date.now()), 1000);
@@ -345,24 +328,46 @@ export default function Home() {
     const s = Math.floor((rem % 60_000) / 1000);
     return `${String(h).padStart(2, "0")}h ${String(m).padStart(2, "0")}m ${String(s).padStart(2, "0")}s`;
   };
-  const sfx = (kind: "ok" | "tap" | "warn") => {
+
+  const [history, setHistory] = useState<SavedAudit<Saved>[]>([]);
+  const [activeHistId, setActiveHistId] = useState<string | null>(null);
+
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [drawer, setDrawer] = useState(false);
+
+  const [devices, setDevices] = useState<DeviceRecord[]>([]);
+  const [currentId, setCurrentId] = useState("");
+  const [trusted, setTrusted] = useState(true);
+  const [demoAvailable, setDemoAvailable] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [codeErr, setCodeErr] = useState(false);
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast((t) => (t === msg ? "" : t)), 2200);
+  };
+
+  const sfx = (kind: "ok" | "warn" | "tap") => {
     if (!soundOn) return;
     if (kind === "ok") {
-      beep(523, 0.14, "sine", 0.2);
-      setTimeout(() => beep(784, 0.2, "sine", 0.2), 120);
-    } else if (kind === "tap") {
-      beep(1200, 0.06, "triangle", 0.15);
+      beep(520, 0.1, "triangle", 0.22);
+      setTimeout(() => beep(780, 0.16, "triangle", 0.22), 90);
+    } else if (kind === "warn") {
+      beep(240, 0.22, "sawtooth", 0.18);
     } else {
-      beep(220, 0.3, "triangle", 0.2);
+      beep(420, 0.06, "sine", 0.14);
     }
   };
 
-  const flash = (m: string) => {
-    setToast(m);
-    setTimeout(() => setToast(""), 2200);
+  const toggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    if (next) beep(660, 0.12, "triangle", 0.22);
+    flash(next ? "Sound on" : "Sound muted");
   };
 
-    const refreshDevices = () => {
+  const refreshDevices = () => {
     fetch("/api/devices")
       .then((r) => (r.ok ? r.json() : { devices: [] }))
       .then((d) =>
@@ -375,67 +380,69 @@ export default function Home() {
       .catch(() => {});
   };
 
-
   useEffect(() => {
+    let active = true;
     fetch("/api/device")
       .then((r) => r.json())
-      .then((d) => {
-        const ok = !!d.trusted;
+      .then(async (d: { trusted?: boolean; id?: string; demoAvailable?: boolean }) => {
+        if (!active) return;
+        const ok = Boolean(d.trusted);
+        const id = d.id ?? "";
         setTrusted(ok);
-        setDemoAvailable(!!d.demoAvailable);
-        if (ok && d.id) {
-          setCurrentId(d.id);
-          refreshDevices();
+        setCurrentId(id);
+        setDemoAvailable(Boolean(d.demoAvailable));
+        if (!ok || !id) return;
+
+        refreshDevices();
+        setHistory(await loadHistory<Saved>());
+
+        const raw = localStorage.getItem("br_leads");
+        if (raw) {
+          const dec = await decryptJSON<Lead[]>(raw, id);
+          if (active && Array.isArray(dec)) setLeads(dec);
         }
       })
       .catch(() => setTrusted(false));
-
-    const raw = localStorage.getItem("br_leads");
-    if (raw) {
-      decryptJSON<Lead[]>(raw).then((list) => {
-        if (list) setLeads(list);
-        else localStorage.removeItem("br_leads");
-      });
-    }
-    setSoundOn(localStorage.getItem("br_sound") === "1");
-    loadHistory<Saved>().then(setHistory);
+    return () => {
+      active = false;
+    };
   }, []);
-
-  const toggleSound = () => {
-    const next = !soundOn;
-    setSoundOn(next);
-    localStorage.setItem("br_sound", next ? "1" : "0");
-    if (next) beep(660, 0.15, "sine", 0.2);
+  const persistLeads = async (next: Lead[]) => {
+    setLeads(next);
+    if (!currentId) return;
+    localStorage.setItem("br_leads", await encryptJSON(next, currentId));
   };
 
-  const approve = async (c: string, demo = false) => {
+  const approve = async (enteredCode: string, demo = false) => {
     try {
       const r = await fetch("/api/approve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(demo ? { demo: true } : { code: c }),
+        body: JSON.stringify(demo ? { demo: true } : { code: enteredCode }),
       });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok) {
-        if (d.id) setCurrentId(d.id);
-        setTrusted(true);
-        setCode("");
-        setCodeErr(false);
-        refreshDevices();
-        sfx("ok");
-      } else {
-        setCodeErr(true);
+      if (!r.ok) {
         sfx("warn");
+        setCodeErr(true);
+        return;
       }
+      const d = (await r.json()) as { id: string };
+      setCurrentId(d.id);
+      setTrusted(true);
+      setCode("");
+      setCodeErr(false);
+      refreshDevices();
+      setHistory(await loadHistory<Saved>());
+      sfx("ok");
+      flash("Device approved");
     } catch {
-      setCodeErr(true);
       sfx("warn");
+      setCodeErr(true);
     }
   };
 
-    const revoke = async (id: string) => {
-      try {
-        const r = await fetch("/api/revoke", {
+  const revoke = async (id: string) => {
+    try {
+      const r = await fetch("/api/revoke", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }),
@@ -445,7 +452,7 @@ export default function Home() {
         flash("Could not revoke device");
         return;
       }
-      const d = await r.json();
+      const d = (await r.json()) as { self?: boolean };
       sfx("warn");
       setDevices((prev) => prev.filter((x) => x.id !== id));
       if (d.self || id === currentId) {
@@ -461,277 +468,277 @@ export default function Home() {
     }
   };
 
-
-  const persistLeads = async (l: Lead[]) => {
-    setLeads(l);
-    localStorage.setItem("br_leads", await encryptJSON(l));
-  };
-
   const audit = async () => {
-    setError("");
+    if (!text.trim() || loading || !trusted) return;
     setLoading(true);
+    setError("");
     setReceipt("");
+    setAuditedText(text);
+    setAuditedAt(Date.now());
     try {
       const r = await fetch("/api/audit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, preset: PRESETS[preset] }),
+        body: JSON.stringify({ text, channel: PRESETS[preset] }),
       });
-      const d = await r.json();
-      if (r.status === 401) setTrusted(false);
-      if (!r.ok) throw new Error(d.error || "Request failed");
-      const res = d as AuditResult;
-      setResult(res);
-      setBrief(res.brief);
-      setAuditedText(text);
-      setAuditedAt(Date.now());
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || "Audit failed");
+
+      const next: AuditResult = data;
+      setResult(next);
+      setBrief({ ...next.brief });
       setAnswers({});
-      setQs(res.questions.map((q) => toneify(q, tone)));
       setChecked({});
       setTab(0);
-            const nextHist = await saveToHistory<Saved>(
-        { result: res, text, answers: {} },
-        String(res.brief.goal || "Untitled audit")
-      );
-      setHistory(nextHist);
-      setActiveHistId(nextHist[0]?.id ?? null);
-      sfx("ok");
+      const saved = await saveToHistory<Saved>(next.brief.goal, {
+        result: next,
+        text,
+        answers: {},
+      });
+      setActiveHistId(saved.id);
+      setHistory(await loadHistory<Saved>());
+
+      if (next.contradictions.length > 0 || next.injectionFlags.length > 0) sfx("warn");
+      else sfx("ok");
     } catch (e) {
-      setError((e as Error).message);
       sfx("warn");
+      setError((e as Error).message);
     } finally {
       setLoading(false);
     }
   };
-    const updateAnswer = async (id: string, val: string) => {
-    const nextAnswers = { ...answers, [id]: val };
-    setAnswers(nextAnswers);
-    if (result && brief && activeHistId) {
+
+  const updateAnswer = async (id: string, value: string) => {
+    const next = { ...answers, [id]: value };
+    setAnswers(next);
+    if (activeHistId && result) {
       setHistory(
         await updateHistory<Saved>(activeHistId, {
-          result: { ...result, brief },
+          result,
           text: auditedText,
-          answers: nextAnswers,
+          answers: next,
         })
       );
     }
   };
 
-
-  const changeTone = (t: Tone) => {
-    setTone(t);
-    if (result) setQs(result.questions.map((q) => toneify(q, t)));
-  };
-
-  const jump = (id: string) => {
+  const openHistory = (entry: SavedAudit<Saved>) => {
     sfx("tap");
-    setPulseId(null);
-    requestAnimationFrame(() => setPulseId(id));
-    setTimeout(() => setPulseId(null), 2400);
+    const savedAnswers = entry.data.answers ?? {};
+    setActiveHistId(entry.id);
+    setText(entry.data.text);
+    setAuditedText(entry.data.text);
+    setAuditedAt(Date.now());
+    setResult(entry.data.result);
+    setBrief({ ...entry.data.result.brief });
+    setAnswers(savedAnswers);
+    setChecked({});
+    setReceipt("");
+    setTab(0);
+    flash("Loaded from history");
   };
 
   const updateBrief = (k: keyof Brief, v: string) =>
     setBrief((b) => (b ? { ...b, [k]: v } : b));
 
-  const copy = async (s: string, msg = "Copied") => {
-    try {
-      await navigator.clipboard.writeText(s);
-      sfx("tap");
-      flash(msg);
-    } catch {
-      flash("Copy failed");
-    }
-  };
-
-  const everythingText = () => {
-    if (!result || !brief) return "";
-    return [
-      "BRIEF",
-      briefText(brief),
-      "",
-      "QUESTIONS",
-      ...qs.map((q, i) => `${i + 1}. ${q}`),
-    ].join("\n");
-  };
-
-  const downloadTxt = () => {
-    const s = everythingText();
-    if (!s) return;
+  const copy = async (s: string, msg: string) => {
     sfx("tap");
-    downloadFile("briefready-brief.txt", s, "text/plain;charset=utf-8");
+    await navigator.clipboard.writeText(s);
+    flash(msg);
   };
 
-  const makeReceipt = async () => {
-    if (!result || !brief) return;
-    const ts = new Date().toISOString();
-    const hash = await sha256Hex(`${auditedText}\n---\n${JSON.stringify(brief)}\n---\n${ts}`);
-    setReceipt(
-      `BRIEFREADY SCOPE RECEIPT\nSHA-256: ${hash}\nUTC: ${ts}\nChannel: ${PRESETS[preset]}\n\nBrief:\n${Object.entries(
-        brief
-      )
-        .map(([k, v]) => `- ${k}: ${v}`)
-        .join("\n")}`
-    );
-    sfx("ok");
+  const jump = (id: string) => {
+    sfx("tap");
+    setPulseId(id);
+    setTimeout(() => setPulseId(null), 1600);
   };
 
   const saveLead = async () => {
-    if (!result || !brief) return;
+    if (!result || !brief || !trusted) return;
     await persistLeads([
       { id: uid(), at: new Date().toISOString(), text: auditedText, result, brief, answers },
       ...leads,
     ]);
     sfx("ok");
-    flash("Saved (AES-GCM encrypted)");
+    flash("Saved encrypted to lead queue");
   };
 
   const loadLead = (l: Lead) => {
+    sfx("tap");
     setText(l.text);
     setAuditedText(l.text);
+    setAuditedAt(Date.now());
     setResult(l.result);
-    setBrief(l.brief);
+    setBrief({ ...l.brief });
     setAnswers(l.answers ?? {});
-    setQs(l.result.questions.map((q) => toneify(q, tone)));
     setChecked({});
+    setReceipt("");
     setDrawer(false);
     setTab(0);
   };
 
-  const openHistory = (s: Saved) => {
-    setText(s.text);
-    setAuditedText(s.text);
-    setResult(s.result);
-    setBrief(s.result.brief);
-    setAnswers(s.answers ?? {});
-    setQs(s.result.questions.map((q) => toneify(q, tone)));
-    setChecked({});
-    setTab(0);
+  const makeReceipt = async () => {
+    if (!result || !brief) return;
+    const payload = JSON.stringify({ text: auditedText, brief, items: result.items, answers });
+    const hash = await sha256Hex(payload);
+    setReceipt(
+      [
+        "BRIEFREADY SCOPE-LOCK RECEIPT",
+        `Generated: ${new Date().toISOString()}`,
+        `Channel: ${PRESETS[preset]}`,
+        `SHA-256: ${hash}`,
+        "",
+        briefText(brief),
+      ].join("\n")
+    );
+    sfx("ok");
+    flash("Scope-lock hash generated");
   };
 
   const segs = useMemo(
     () => (result ? segment(auditedText, result.items) : []),
-    [result, auditedText]
+    [auditedText, result]
   );
+
+  const openGaps = useMemo(
+    () => (result ? result.missing.filter((m) => !answerOf(answers, m.id)) : []),
+    [result, answers]
+  );
+
+  const qs = useMemo(() => {
+    if (!result) return [];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const m of openGaps) {
+      if (!seen.has(m.question)) {
+        seen.add(m.question);
+        list.push(toneify(m.question, tone));
+      }
+    }
+    return list;
+  }, [result, openGaps, tone]);
+
+  const builder = useMemo(() => {
+    if (!result) return [];
+    return [
+      ...result.items
+        .filter((i) => i.owner === "Builder")
+        .map((i) => ({ id: i.id, label: i.requirement, p: i.priority })),
+      ...openGaps
+        .filter((m) => m.owner === "Builder")
+        .map((m) => ({ id: m.id, label: `Resolve: ${m.item}`, p: m.priority })),
+    ];
+  }, [result, openGaps]);
 
   const stress = useMemo(() => {
-    if (!result) return { score: 0, label: "—" };
-    const conf = result.items.filter((i) => i.status === "Confirmed").length;
-    const p1 = result.items.filter((i) => i.priority === "P1").length;
-    const tight = /asap|next week|tomorrow|friday|urgent|tk\b|days?/i.test(auditedText) ? 25 : 0;
-    const openBlockers = result.missing.filter((m) => m.blocker && !answerOf(answers, m.id)).length;
-    const score = Math.min(
-      100,
-      conf * 8 + p1 * 6 + result.contradictions.length * 15 + openBlockers * 6 + tight
-    );
-    return {
-      score,
-      label: score > 70 ? "High burnout risk" : score > 40 ? "Moderate risk" : "Manageable",
-    };
-  }, [result, auditedText, answers]);
+    if (!result || !brief) return { score: 0, label: "No audit yet" };
+    const deliverables = result.items.filter((i) => i.status === "Confirmed").length;
+    const rush = /asap|urgent|today|tomorrow|friday|next week/i.test(brief.timeline);
+    const vague = result.items.filter((i) => i.status === "Unclear").length;
+    const score = Math.min(100, deliverables * 12 + (rush ? 34 : 0) + vague * 8);
+    const lbl = score > 70 ? "High overload risk" : score > 40 ? "Moderate pressure" : "Balanced";
+    return { score, label: lbl };
+  }, [result, brief]);
 
   const risk = useMemo(
-    () => (result ? ghostingRisk(result) : { score: 0, label: "—" }),
-    [result]
-  );
-  const sequence = useMemo(() => (result ? staggeredFollowups(result) : []), [result]);
-
-  const builder = useMemo(
-    () =>
-      result
-        ? [
-            ...result.items
-              .filter((i) => i.owner === "Builder")
-              .map((i) => ({ id: i.id, label: i.requirement, p: i.priority })),
-            ...result.missing
-              .filter((m) => m.owner === "Builder")
-              .map((m) => ({ id: m.id, label: `${m.item} (${m.value})`, p: m.priority })),
-          ]
-        : [],
-    [result]
+    () => (result ? ghostingRisk(auditedText, openGaps) : { score: 0, label: "—" }),
+    [result, auditedText, openGaps]
   );
 
-  const confirmedCount = result ? result.items.filter((i) => i.status === "Confirmed").length : 0;
-  const unclearCount = result ? result.items.length - confirmedCount : 0;
-  const missingCount = result ? result.missing.length : 0;
-  const answeredCount = result ? result.missing.filter((m) => answerOf(answers, m.id)).length : 0;
-  const openMissing = missingCount - answeredCount;
-  const openBlockerCount = result
-    ? result.missing.filter((m: MissingItem) => m.blocker && !answerOf(answers, m.id)).length
-    : 0;
-  const hasContra = !!result && result.contradictions.length > 0;
+  const sequence = useMemo(() => staggeredFollowups(openGaps), [openGaps]);
+
+  const confirmedCount = result?.items.filter((i) => i.status === "Confirmed").length ?? 0;
+  const unclearCount = result?.items.filter((i) => i.status !== "Confirmed").length ?? 0;
+  const openMissing = openGaps.length;
+  const answeredCount = (result?.missing.length ?? 0) - openMissing;
+  const openBlockerCount = openGaps.filter((m) => m.blocker).length;
+  const hasContra = (result?.contradictions.length ?? 0) > 0;
   const hasInjection =
-    !!result && (result.injectionFlags.length > 0 || result.zeroWidthRemoved > 0);
+    (result?.injectionFlags.length ?? 0) > 0 || (result?.zeroWidthRemoved ?? 0) > 0;
 
-  // Starting page: shown first; the app opens after pressing Enter
+  const everythingText = () =>
+    [
+      brief ? briefText(brief) : "",
+      "",
+      "Questions:",
+      ...qs.map((q, i) => `${i + 1}. ${q}`),
+    ].join("\n");
+
   if (!entered) return <Splash onEnter={() => setEntered(true)} />;
 
   return (
-    <div className="texture flex min-h-screen text-slate-300">
-      {/* Sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-white/[0.05] bg-black/30 p-5 lg:flex">
-        <div className="flex items-center gap-2.5">
-          <div className="grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 text-sm font-bold text-slate-950">
+    <div className="flex min-h-screen">
+      {/* Left sidebar */}
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-white/[0.05] bg-slate-950/70 p-5 lg:flex">
+        <div className="flex items-center gap-3">
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 to-violet-500 font-bold text-slate-950 shadow-[0_0_20px_-4px_#22d3ee]">
             B
           </div>
-          <span className="glow-title text-xl font-bold tracking-tight text-cyan-200">
-            BriefReady
-          </span>
+          <div>
+            <p className="text-sm font-semibold text-slate-100">BriefReady</p>
+            <p className="text-[11px] text-slate-500">Workspace</p>
+          </div>
         </div>
 
-        <p className={`${label} mt-8 mb-3`}>Workspace</p>
-        <nav className="space-y-1">
-          {TABS.map((n, i) => (
+        <nav className="mt-8 space-y-1">
+          {TABS.map((t, i) => (
             <button
-              key={n}
+              key={t}
               onClick={() => setTab(i)}
-              className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm transition ${
+              className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm transition ${
                 tab === i
-                  ? "bg-cyan-400/10 text-cyan-200"
+                  ? "bg-cyan-400/10 text-cyan-300 shadow-[inset_0_0_0_1px_rgba(34,211,238,0.25)]"
                   : "text-slate-400 hover:bg-white/[0.03] hover:text-slate-200"
               }`}
             >
-              {n}
-              {tab === i && <span className="h-1.5 w-1.5 rounded-full bg-cyan-300" />}
+              <span>{t}</span>
+              {i === 0 && result && (
+                <span className="font-mono text-xs text-cyan-400">{result.items.length}</span>
+              )}
+              {i === 2 && openMissing > 0 && (
+                <span className="font-mono text-xs text-amber-400">{openMissing}</span>
+              )}
             </button>
           ))}
+        </nav>
+
+        <div className="mt-6 space-y-1 border-t border-white/[0.05] pt-6">
           <button
             onClick={() => setDrawer(true)}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm text-slate-400 transition hover:bg-white/[0.03] hover:text-slate-200"
+            className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm text-slate-400 transition hover:bg-white/[0.03] hover:text-slate-200"
           >
-            Lead queue <span className="text-xs text-slate-600">{leads.length}</span>
+            <span>Lead queue</span>
+            <span className="font-mono text-xs text-slate-500">{leads.length}</span>
           </button>
           <button
             onClick={() => {
               refreshDevices();
               setDevOpen(true);
             }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm text-slate-400 transition hover:bg-white/[0.03] hover:text-slate-200"
+            className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm text-slate-400 transition hover:bg-white/[0.03] hover:text-slate-200"
           >
-
-            Devices <span className="text-xs text-slate-600">{devices.length}</span>
+            <span>Devices</span>
+            <span className="font-mono text-xs text-slate-500">{devices.length}</span>
           </button>
-        </nav>
+        </div>
 
-        <div className="mt-auto space-y-4">
-          <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
-            <p className="flex items-center gap-2 text-xs text-slate-400">
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  trusted ? "bg-cyan-300 shadow-[0_0_8px_#22d3ee]" : "bg-rose-400"
-                }`}
-              />
-              {trusted ? "Device trusted, encrypted" : "Unrecognized device"}
-            </p>
+        <div className="mt-auto rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 text-xs">
+          <div className="flex items-center gap-2 text-slate-300">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                trusted ? "bg-cyan-400 shadow-[0_0_8px_#22d3ee]" : "bg-rose-400"
+              }`}
+            />
+            <span>{trusted ? "Device trusted, encrypted" : "Unrecognized device"}</span>
           </div>
-          {currentId && (
+          {trusted && currentId && (
             <button
               onClick={() => revoke(currentId)}
-              className="text-[11px] text-slate-600 underline underline-offset-4 hover:text-slate-300"
+              className="mt-2.5 text-[11px] text-slate-500 underline underline-offset-4 hover:text-rose-300"
             >
-              Lock & revoke this device
+              Lock &amp; revoke this device
             </button>
           )}
-
         </div>
       </aside>
 
@@ -744,7 +751,26 @@ export default function Home() {
             </h1>
             <p className="text-xs text-slate-500">Turn a raw message into a verified brief</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {result && (
+              <span
+                className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                  openBlockerCount === 0
+                    ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
+                    : "border-amber-400/40 bg-amber-400/15 text-amber-300"
+                }`}
+              >
+                Scope Readiness:{" "}
+                {Math.round(
+                  ((result.missing.length - openMissing) / Math.max(1, result.missing.length)) *
+                    100
+                )}
+                %{" "}
+                {openBlockerCount === 0
+                  ? "• Ready to Quote"
+                  : `• ${openBlockerCount} blockers left`}
+              </span>
+            )}
             <button onClick={toggleSound} className={btn} aria-pressed={soundOn}>
               {soundOn ? "Sound on" : "Sound off"}
             </button>
@@ -815,7 +841,6 @@ export default function Home() {
               )}
             </div>
           )}
-
           <div className="grid gap-6 xl:grid-cols-5">
             {/* Left: composer and source */}
             <div className="space-y-6 xl:col-span-2">
@@ -850,6 +875,7 @@ export default function Home() {
                     </button>
                   ))}
                 </div>
+
                 <MediaIngest
                   disabled={!trusted}
                   onExtracted={(extracted, meta) => {
@@ -858,12 +884,25 @@ export default function Home() {
                     flash(`Loaded ${meta.kind}: ${meta.fileName}`);
                   }}
                 />
+
                 <textarea
                   value={text}
                   onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      (e.ctrlKey || e.metaKey) &&
+                      e.key === "Enter" &&
+                      text.trim() &&
+                      !loading &&
+                      trusted
+                    ) {
+                      e.preventDefault();
+                      void audit();
+                    }
+                  }}
                   rows={5}
                   maxLength={8000}
-                  placeholder="Paste a raw client message (English, Hindi or Hinglish)…"
+                  placeholder="Paste a raw client message (English, Hindi or Hinglish)… (Ctrl+Enter to audit)"
                   className={`${field} resize-none leading-relaxed`}
                 />
 
@@ -895,7 +934,6 @@ export default function Home() {
                   {!result && (
                     <span className="text-slate-600">Highlights appear after an audit.</span>
                   )}
-                  
                   {result &&
                     segs.map((s, i) =>
                       s.id ? (
@@ -913,16 +951,16 @@ export default function Home() {
                     )}
                 </div>
               </section>
+
               {/* Past audits */}
               <HistoryPanel
-              history={history}
-              onOpen={openHistory}
-              onClear={() => {
-               clearHistory();
-               setHistory([]);
-              }}
-            />
-
+                history={history}
+                onOpen={openHistory}
+                onClear={() => {
+                  clearHistory();
+                  setHistory([]);
+                }}
+              />
             </div>
 
             {/* Right: results workspace */}
@@ -993,6 +1031,7 @@ export default function Home() {
                       </li>
                     ))}
                   </ul>
+
                   <ReplyResync
                     result={result}
                     answers={answers}
@@ -1003,7 +1042,9 @@ export default function Home() {
                       setAnswers(out.answers);
                       setAuditedText(out.mergedText);
                       sfx("ok");
-                      flash(`Re-synced (${out.changes.length} update${out.changes.length === 1 ? "" : "s"})`);
+                      flash(
+                        `Re-synced (${out.changes.length} update${out.changes.length === 1 ? "" : "s"})`
+                      );
                       if (activeHistId) {
                         setHistory(
                           await updateHistory<Saved>(activeHistId, {
@@ -1012,9 +1053,10 @@ export default function Home() {
                             answers: out.answers,
                           })
                         );
-                     }
-                   }}
-                 />
+                      }
+                    }}
+                  />
+
                   <div>
                     <h3 className={`${label} mb-3`}>Fill the gaps</h3>
                     <ul className="space-y-3">
@@ -1055,7 +1097,6 @@ export default function Home() {
                   </div>
                 </div>
               )}
-
               {/* Brief tab */}
               {result && brief && tab === 1 && (
                 <div className="rise space-y-7">
@@ -1072,6 +1113,27 @@ export default function Home() {
                       </div>
                     ))}
                   </div>
+
+                  <QuoteEstimator
+                    result={result}
+                    auditedText={auditedText}
+                    onApplyBudget={(formattedBudget, formattedTimeline) => {
+                      setBrief((b) =>
+                        b
+                          ? {
+                              ...b,
+                              budget: formattedBudget,
+                              timeline:
+                                b.timeline === "To be confirmed"
+                                  ? formattedTimeline
+                                  : b.timeline,
+                            }
+                          : b
+                      );
+                      sfx("ok");
+                      flash("Quote & timeline synced into Brief");
+                    }}
+                  />
 
                   <div>
                     <h3 className={`${label} mb-3`}>Builder checklist</h3>
@@ -1121,7 +1183,9 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
+
                   <Negotiation result={result} brief={brief} answers={answers} />
+
                   <div className="grid gap-3 sm:grid-cols-3">
                     <button
                       onClick={() => copy(briefText(brief), "Brief copied")}
@@ -1135,7 +1199,13 @@ export default function Home() {
                     >
                       Copy everything
                     </button>
-                    <button onClick={downloadTxt} className={btn}>
+                    <button
+                      onClick={() => {
+                        sfx("tap");
+                        downloadFile("briefready-brief.txt", everythingText());
+                      }}
+                      className={btn}
+                    >
                       Download .txt
                     </button>
                   </div>
@@ -1145,7 +1215,6 @@ export default function Home() {
                   </button>
                 </div>
               )}
-
               {/* Questions tab */}
               {result && tab === 2 && (
                 <div className="rise space-y-8">
@@ -1154,7 +1223,7 @@ export default function Home() {
                       <h3 className={label}>Clarifying questions</h3>
                       <select
                         value={tone}
-                        onChange={(e) => changeTone(e.target.value as Tone)}
+                        onChange={(e) => setTone(e.target.value as Tone)}
                         className="rounded-lg border border-white/10 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none"
                       >
                         {TONES.map((t) => (
@@ -1281,7 +1350,7 @@ export default function Home() {
                       sfx("tap");
                       flash(msg);
                     }}
-                 />
+                  />
                   <p className="text-sm text-slate-400">
                     Three packs built from the same audit. Answers from Fill the gaps appear in
                     each one.
@@ -1291,20 +1360,27 @@ export default function Home() {
                     hint="Confirmed, unclear and missing items for sales or the team lead"
                     text={founderPack(result, brief, answers, PRESETS[preset])}
                     onCopy={() =>
-                      copy(founderPack(result, brief, answers, PRESETS[preset]), "Founder pack copied")
+                      copy(
+                        founderPack(result, brief, answers, PRESETS[preset]),
+                        "Founder pack copied"
+                      )
                     }
                   />
                   <HandoffCard
                     title="Developer checklist"
                     hint="Builder tasks, open questions, and the definition of done"
                     text={developerPack(result, brief, answers)}
-                    onCopy={() => copy(developerPack(result, brief, answers), "Developer pack copied")}
+                    onCopy={() =>
+                      copy(developerPack(result, brief, answers), "Developer pack copied")
+                    }
                   />
                   <HandoffCard
                     title="Client-facing scope summary"
                     hint="Safe to send. Contains no internal notes."
                     text={clientPack(result, answers, PRESETS[preset])}
-                    onCopy={() => copy(clientPack(result, answers, PRESETS[preset]), "Client summary copied")}
+                    onCopy={() =>
+                      copy(clientPack(result, answers, PRESETS[preset]), "Client summary copied")
+                    }
                   />
                 </div>
               )}
@@ -1312,7 +1388,6 @@ export default function Home() {
           </div>
         </main>
       </div>
-
       {/* Lead queue: right slide-over */}
       {drawer && (
         <div
@@ -1366,7 +1441,7 @@ export default function Home() {
             <div className="mb-5 flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-semibold text-slate-100">Trusted devices</h2>
-                <p className="text-xs text-slate-500">Demo list, stored in this browser</p>
+                <p className="text-xs text-slate-500">Server-verified device registry</p>
               </div>
               <button onClick={() => setDevOpen(false)} className={btn}>
                 Close
@@ -1436,10 +1511,9 @@ export default function Home() {
             </button>
             {demoAvailable && (
               <button onClick={() => approve("", true)} className={`${btn} mt-2.5 w-full`}>
-                 Enter Judge Demo Mode
+                Enter Judge Demo Mode
               </button>
             )}
-
           </div>
         </div>
       )}

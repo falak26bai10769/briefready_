@@ -145,6 +145,28 @@ export default function ProposalSignoff({
       ? excludedAssumptions.map((u) => `- ${u.requirement}`)
       : ["- None"]),
   ].join("\n");
+  const copyShareableLink = async () => {
+    const payload = {
+      ch: channel,
+      h: hash,
+      g: brief.goal,
+      del: brief.deliverables,
+      t: brief.timeline,
+      b: brief.budget,
+      tech: brief.tech,
+      dod: brief.dod,
+      ok: [
+        ...confirmed.map((c) => c.requirement),
+        ...resolvedGaps.map((g) => `${g.item}: ${answerOf(answers, g.id)}`),
+      ],
+      ex: excludedAssumptions.map((u) => u.requirement),
+      dep: clientDeps.map((d) => `[${d.priority}] ${d.item}`),
+    };
+    const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+    const shareUrl = `${window.location.origin}/signoff?d=${encodeURIComponent(encoded)}`;
+    await navigator.clipboard.writeText(shareUrl);
+    onCopied?.("Shareable Client Sign-Off URL copied");
+  };
 
   return (
     <div className="rounded-xl border border-cyan-400/25 bg-cyan-950/15 p-4 space-y-3">
@@ -159,11 +181,14 @@ export default function ProposalSignoff({
           <button type="button" onClick={() => setPreviewOpen(true)} className={btn}>
             Open Sign-Off View
           </button>
+          <button type="button" onClick={copyShareableLink} className={btn}>
+            Copy Client Link
+          </button>
           <button type="button" onClick={exportProposalPdf} className={primary}>
             Export Client PDF Proposal
           </button>
         </div>
-      </div>
+
 
       {hash && (
         <p className="truncate font-mono text-[11px] text-cyan-200/80">
