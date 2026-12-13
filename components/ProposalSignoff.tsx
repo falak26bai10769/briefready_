@@ -145,6 +145,7 @@ export default function ProposalSignoff({
       ? excludedAssumptions.map((u) => `- ${u.requirement}`)
       : ["- None"]),
   ].join("\n");
+
   const copyShareableLink = async () => {
     const payload = {
       ch: channel,
@@ -174,7 +175,7 @@ export default function ProposalSignoff({
         <div>
           <p className={`${label} text-cyan-300`}>Client-Ready Proposal &amp; Scope Sign-Off</p>
           <p className="mt-1 text-xs text-slate-400">
-            Branded PDF proposal and tamper-evident sign-off sheet with SHA-256 Scope-Lock hash.
+            Branded PDF proposal, shareable client portal link, and SHA-256 Scope-Lock hash.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -188,7 +189,7 @@ export default function ProposalSignoff({
             Export Client PDF Proposal
           </button>
         </div>
-
+      </div>
 
       {hash && (
         <p className="truncate font-mono text-[11px] text-cyan-200/80">
@@ -276,6 +277,9 @@ export default function ProposalSignoff({
                 className={btn}
               >
                 Copy Sign-Off Text
+              </button>
+              <button type="button" onClick={copyShareableLink} className={btn}>
+                Copy Client Link
               </button>
               <button type="button" onClick={exportProposalPdf} className={primary}>
                 Print / Save as PDF

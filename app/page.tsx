@@ -398,7 +398,7 @@ export default function Home() {
 
         const raw = localStorage.getItem("br_leads");
         if (raw) {
-          const dec = await decryptJSON<Lead[]>(raw, id);
+          const dec = await decryptJSON<Lead[]>(raw);
           if (active && Array.isArray(dec)) setLeads(dec);
         }
       })
@@ -410,7 +410,7 @@ export default function Home() {
   const persistLeads = async (next: Lead[]) => {
     setLeads(next);
     if (!currentId) return;
-    localStorage.setItem("br_leads", await encryptJSON(next, currentId));
+    localStorage.setItem("br_leads", await encryptJSON(next));
   };
 
   const approve = async (enteredCode: string, demo = false) => {
@@ -490,13 +490,17 @@ export default function Home() {
       setAnswers({});
       setChecked({});
       setTab(0);
-      const saved = await saveToHistory<Saved>(next.brief.goal, {
-        result: next,
-        text,
-        answers: {},
-      });
-      setActiveHistId(saved.id);
-      setHistory(await loadHistory<Saved>());
+      const updated = await saveToHistory<Saved>(
+        {
+          result: next,
+          text,
+          answers: {},
+        },
+        next.brief.goal
+      );
+      setHistory(updated);
+      setActiveHistId(updated[0]?.id ?? null);
+
 
       if (next.contradictions.length > 0 || next.injectionFlags.length > 0) sfx("warn");
       else sfx("ok");
@@ -524,19 +528,22 @@ export default function Home() {
 
   const openHistory = (entry: SavedAudit<Saved>) => {
     sfx("tap");
-    const savedAnswers = entry.data.answers ?? {};
+    const payload = entry.result;
+    if (!payload?.result) return;
+    const savedAnswers = payload.answers ?? {};
     setActiveHistId(entry.id);
-    setText(entry.data.text);
-    setAuditedText(entry.data.text);
+    setText(payload.text);
+    setAuditedText(payload.text);
     setAuditedAt(Date.now());
-    setResult(entry.data.result);
-    setBrief({ ...entry.data.result.brief });
+    setResult(payload.result);
+    setBrief({ ...payload.result.brief });
     setAnswers(savedAnswers);
     setChecked({});
     setReceipt("");
     setTab(0);
     flash("Loaded from history");
   };
+
 
   const updateBrief = (k: keyof Brief, v: string) =>
     setBrief((b) => (b ? { ...b, [k]: v } : b));
@@ -606,17 +613,10 @@ export default function Home() {
   );
 
   const qs = useMemo(() => {
-    if (!result) return [];
-    const seen = new Set<string>();
-    const list: string[] = [];
-    for (const m of openGaps) {
-      if (!seen.has(m.question)) {
-        seen.add(m.question);
-        list.push(toneify(m.question, tone));
-      }
-    }
-    return list;
-  }, [result, openGaps, tone]);
+  if (!result) return [];
+  return result.questions.map((q) => toneify(q, tone));
+}, [result, tone]);
+
 
   const builder = useMemo(() => {
     if (!result) return [];
@@ -641,11 +641,15 @@ export default function Home() {
   }, [result, brief]);
 
   const risk = useMemo(
-    () => (result ? ghostingRisk(auditedText, openGaps) : { score: 0, label: "—" }),
-    [result, auditedText, openGaps]
-  );
+  () => (result ? ghostingRisk({ ...result, missing: openGaps }) : { score: 0, label: "—" }),
+  [result, openGaps]
+);
 
-  const sequence = useMemo(() => staggeredFollowups(openGaps), [openGaps]);
+
+const sequence = useMemo(
+  () => (result ? staggeredFollowups({ ...result, missing: openGaps }) : []),
+  [result, openGaps]
+);
 
   const confirmedCount = result?.items.filter((i) => i.status === "Confirmed").length ?? 0;
   const unclearCount = result?.items.filter((i) => i.status !== "Confirmed").length ?? 0;
@@ -1202,7 +1206,7 @@ export default function Home() {
                     <button
                       onClick={() => {
                         sfx("tap");
-                        downloadFile("briefready-brief.txt", everythingText());
+                        downloadFile("briefready-brief.txt", everythingText(), "text/plain;charset=utf-8");
                       }}
                       className={btn}
                     >
